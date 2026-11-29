@@ -1,0 +1,34 @@
+# Watchlist: Symbole im Yahoo-Finance-Format.
+# Deutsche Börse (Xetra): Endung .DE  ·  Gold-Future: GC=F
+symbols:
+  - {symbol: AAPL,    name: Apple,                    type: Aktie}
+  - {symbol: MSFT,    name: Microsoft,                type: Aktie}
+  - {symbol: NVDA,    name: Nvidia,                   type: Aktie}
+  - {symbol: SAP.DE,  name: SAP,                      type: Aktie}
+  - {symbol: SPY,     name: "S&P 500 ETF",            type: ETF}
+  - {symbol: EUNL.DE, name: "iShares MSCI World ETF", type: ETF}
+  - {symbol: GC=F,    name: "Gold (Future)",          type: Gold}
+  - {symbol: 4GLD.DE, name: "Xetra-Gold",             type: Gold}
+
+# Schwellen für das Gesamtsignal (Summe der Regel-Punkte)
+signal:
+  long_threshold: 2.5
+  short_threshold: -2.5
+
+# Eigene Long-/Short-Strategien. Alle Bedingungen müssen gleichzeitig erfüllt sein.
+# Verfügbare Werte: close, sma20, sma50, sma200, ema20, rsi, macd, macd_signal,
+#                   bb_upper, bb_lower, atr, high20, low20
+# Operatoren: <, <=, >, >=   ·  Vergleich mit Zahl oder anderem Wert
+strategies:
+  - name: "Rücksetzer im Aufwärtstrend (Long)"
+    direction: long
+    weight: 2
+    conditions:
+      - [close, ">", sma200]
+      - [rsi, "<", 40]
+  - name: "Erholung im Abwärtstrend (Short)"
+    direction: short
+    weight: 2
+    conditions:
+      - [close, "<", sma200]
+      - [rsi, ">", 60]

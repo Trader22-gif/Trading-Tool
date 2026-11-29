@@ -1,0 +1,282 @@
+"""Trading-Analyse-Tool – nur Analyse und Papertrading.
+
+Start:  streamlit run app.py
+Echter Handel ist ausgeschlossen (siehe core/safety.py).
+"""
+from __future__ import annotations
+
+import json
+
+import pandas as pd
+import streamlit as st
+
+from core import backup, journal
+from core.charts import price_chart
+from core.config import load_config
+from core.data import load_prices
+from core.db import connect
+from core.explain import explain
+from core.indicators import add_indicators
+from core.paper import PaperAccount
+from core.safety import LiveTradingForbidden, assert_no_live_trading
+from core.signals import analyze, score_series, signal_series
+
+st.set_page_config(page_title="Trading-Analyse", page_icon="📈", layout="wide")
+
+try:
+    assert_no_live_trading()
+except LiveTradingForbidden as e:
+    st.error(str(e))
+    st.stop()
+
+cfg = load_config()
+con = connect()
+account = PaperAccount(con)
+SYMBOLS = {s["symbol"]: s for s in cfg["symbols"]}
+ICON = {"LONG": "▲ LONG", "SHORT": "▼ SHORT", "NEUTRAL": "● NEUTRAL"}
+
+
+def de(x: float, nd: int = 2, sign: bool = False) -> str:
+    return f"{x:{'+' if sign else ''},.{nd}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+@st.cache_data(ttl=900, show_spinner="Lade Kursdaten …")
+def get_data(symbol: str, period: str):
+    pdata = load_prices(symbol, period)
+    return pdata.df, pdata.source
+
+
+def get_analysis(symbol: str, period: str = "2y"):
+    df, source = get_data(symbol, period)
+    ind = add_indicators(df)
+    a = analyze(symbol, ind, cfg)
+    return ind, a, source
+
+
+def label(sym: str) -> str:
+    s = SYMBOLS.get(sym, {})
+    return f"{s.get('name', sym)} ({sym})"
+
+
+# --- Seitenleiste ------------------------------------------------------------
+st.sidebar.title("📈 Trading-Analyse")
+page = st.sidebar.radio("Bereich", ["Übersicht", "Chart & Analyse", "Papertrading", "Protokoll"])
+st.sidebar.caption("Nur Analyse und Papertrading mit virtuellem Geld. "
+                   "Echter Handel ist in diesem Tool gesperrt.")
+extra = st.sidebar.text_input("Weiteres Symbol (Yahoo-Format, z.B. TSLA, BAS.DE)").strip().upper()
+if extra and extra not in SYMBOLS:
+    SYMBOLS[extra] = {"symbol": extra, "name": extra, "type": "eigene Auswahl"}
+
+
+with st.sidebar.expander("💾 Sicherung"):
+    st.caption("Online-Hosting kann gespeicherte Daten bei Neustarts löschen. "
+               "Lade regelmäßig eine Sicherung herunter.")
+    st.download_button("Sicherung herunterladen", backup.export_json(con).encode("utf-8"),
+                       file_name="trading-tool-sicherung.json", mime="application/json")
+    up = st.file_uploader("Sicherung einspielen", type=["json"])
+    if up is not None and st.button("Einspielen (ersetzt alle Daten)"):
+        try:
+            n = backup.import_json(con, up.getvalue())
+            st.success(f"Wiederhergestellt: {n['positions']} Position(en), {n['analyses']} Analyse(n).")
+        except (ValueError, KeyError) as e:
+            st.error(f"Sicherung ungültig: {e}")
+
+
+def demo_warning(source: str):
+    if source == "demo":
+        st.warning("Yahoo Finance ist nicht erreichbar – angezeigt werden **Demo-Daten** "
+                   "(zufällig erzeugt). Die Analyse ist dann nur ein Funktionstest.", icon="⚠️")
+
+
+# --- Übersicht ---------------------------------------------------------------
+if page == "Übersicht":
+    st.header("Übersicht Watchlist")
+    rows, any_demo = [], False
+    for sym, meta in SYMBOLS.items():
+        try:
+            ind, a, source = get_analysis(sym)
+        except Exception as e:  # noqa: BLE001
+            rows.append({"Wert": label(sym), "Typ": meta.get("type", ""), "Signal": f"Fehler: {e}"})
+            continue
+        any_demo |= source == "demo"
+        prev = ind["Close"].iloc[-2]
+        rows.append({
+            "Wert": label(sym), "Typ": meta.get("type", ""), "Datum": a.date.strftime("%d.%m.%Y"),
+            "Kurs": de(a.close), "Tag %": de((a.close / prev - 1) * 100) + " %",
+            "Signal": ICON[a.signal], "Score": de(a.score, 1, True),
+            "RSI": de(a.values.get("rsi", float("nan")), 0),
+            "Gründe": ", ".join(f"{'↑' if d > 0 else '↓'} {r.name}" for r, d in a.hits),
+        })
+    if any_demo:
+        demo_warning("demo")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    st.caption("▲ LONG = steigende Kurse wahrscheinlicher · ▼ SHORT = fallende Kurse "
+               "wahrscheinlicher · ● NEUTRAL = keine klare Richtung. Details unter „Chart & Analyse“.")
+    if st.button("Alle Analysen ins Protokoll schreiben"):
+        n = 0
+        for sym in SYMBOLS:
+            try:
+                ind, a, source = get_analysis(sym)
+                journal.log_analysis(con, a, explain(a), source)
+                n += 1
+            except Exception:  # noqa: BLE001
+                pass
+        st.success(f"{n} Analysen protokolliert.")
+
+# --- Chart & Analyse ---------------------------------------------------------
+elif page == "Chart & Analyse":
+    c1, c2 = st.columns([3, 1])
+    sym = c1.selectbox("Wert", list(SYMBOLS), format_func=label)
+    period = c2.selectbox("Zeitraum", ["1y", "2y", "5y"], index=1,
+                          format_func={"1y": "1 Jahr", "2y": "2 Jahre", "5y": "5 Jahre"}.get)
+    try:
+        ind, a, source = get_analysis(sym, period)
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Analyse nicht möglich: {e}")
+        st.stop()
+    demo_warning(source)
+    ex = explain(a)
+
+    _, score, _ = score_series(ind, cfg)
+    sigs = signal_series(score, cfg)
+    dark = st.get_option("theme.base") == "dark"
+    st.plotly_chart(price_chart(ind, sigs, label(sym), dark=dark), use_container_width=True)
+
+    st.subheader(ex.headline)
+    m = st.columns(4)
+    m[0].metric("Kurs", de(a.close))
+    m[1].metric("Score", de(a.score, 1, True), help="Summe der gewichteten Regeln")
+    m[2].metric("RSI", de(a.values.get("rsi", 0), 1))
+    m[3].metric("Stand", a.date.strftime("%d.%m.%Y"))
+    st.write(ex.summary)
+    l, r = st.columns(2)
+    with l:
+        st.markdown("**Spricht für steigende Kurse**")
+        for t in ex.reasons_up or ["Kein Indikator."]:
+            st.markdown(f"- {t}")
+    with r:
+        st.markdown("**Spricht für fallende Kurse**")
+        for t in ex.reasons_down or ["Kein Indikator."]:
+            st.markdown(f"- {t}")
+    st.markdown("**Wie verhalten?**")
+    for t in ex.behaviour:
+        st.markdown(f"- {t}")
+    st.caption(ex.disclaimer)
+
+    b1, b2 = st.columns(2)
+    if b1.button("Analyse ins Protokoll schreiben"):
+        journal.log_analysis(con, a, ex, source)
+        st.success("Gespeichert.")
+    if ex.plan:
+        with b2.expander(f"Papertrade eröffnen ({ex.plan.side}, virtuelles Geld)"):
+            qty = st.number_input("Stückzahl", min_value=0.01, value=1.0, step=1.0)
+            stop = st.number_input("Stop-Loss", value=round(ex.plan.stop, 2))
+            target = st.number_input("Kursziel", value=round(ex.plan.target, 2))
+            st.caption(f"Benötigt {de(qty * a.close)} von {de(account.cash)} virtuellem Guthaben.")
+            if st.button("Papertrade eröffnen"):
+                try:
+                    account.open(sym, ex.plan.side, qty, a.close, stop, target,
+                                 note=ex.headline)
+                    st.success("Papertrade eröffnet – siehe „Papertrading“.")
+                except ValueError as e:
+                    st.error(str(e))
+
+# --- Papertrading ------------------------------------------------------------
+elif page == "Papertrading":
+    st.header("Papertrading (virtuelles Geld)")
+    st.info("Hier wird nur simuliert. Es werden keine echten Orders gesendet – "
+            "das Tool hat keinerlei Broker-Anbindung.", icon="🛡️")
+    opens = account.open_positions()
+    prices = {}
+    for p in opens:
+        try:
+            prices[p["symbol"]] = float(get_data(p["symbol"], "1y")[0]["Close"].iloc[-1])
+        except Exception:  # noqa: BLE001
+            pass
+    for pid, why, pnl in account.check_stops(prices):
+        st.toast(f"Position {pid} geschlossen ({why}): {de(pnl)}")
+    opens = account.open_positions()
+
+    eq = account.equity(prices)
+    m = st.columns(3)
+    m[0].metric("Depotwert", de(eq), f"{de((eq / account.start_cash - 1) * 100)} %")
+    m[1].metric("Freies Guthaben", de(account.cash))
+    m[2].metric("Startkapital", de(account.start_cash))
+
+    st.subheader("Offene Positionen")
+    if not opens:
+        st.write("Keine offenen Positionen. Eröffnen unter „Chart & Analyse“ oder hier:")
+    for p in opens:
+        price = prices.get(p["symbol"], p["entry"])
+        pnl = account.pnl(p["side"], p["qty"], p["entry"], price)
+        with st.container(border=True):
+            top = st.columns([4, 1])
+            pfeil = "▲" if p["side"] == "LONG" else "▼"
+            top[0].markdown(f"**{pfeil} {label(p['symbol'])}** · {p['side']} · {de(p['qty'])} Stk.  \n"
+                            f"G/V **{de(pnl)}** ({de(pnl / (p['qty'] * p['entry']) * 100)} %)")
+            if top[1].button("Schließen", key=f"close{p['id']}"):
+                account.close(p["id"], price)
+                st.rerun()
+            stop = de(p["stop"]) if p["stop"] else "–"
+            ziel = de(p["target"]) if p["target"] else "–"
+            st.caption(f"Einstieg {de(p['entry'])} · Aktuell {de(price)} · Stop {stop} · Ziel {ziel}")
+
+    with st.expander("Manuell eröffnen"):
+        c = st.columns(4)
+        sym = c[0].selectbox("Wert", list(SYMBOLS), format_func=label, key="msym")
+        side = c[1].selectbox("Richtung", ["LONG", "SHORT"])
+        qty = c[2].number_input("Stückzahl", min_value=0.01, value=1.0, key="mqty")
+        if c[3].button("Eröffnen"):
+            try:
+                price = float(get_data(sym, "1y")[0]["Close"].iloc[-1])
+                account.open(sym, side, qty, price, note="manuell")
+                st.rerun()
+            except ValueError as e:
+                st.error(str(e))
+
+    st.subheader("Abgeschlossene Positionen")
+    closed = account.closed_positions()
+    if closed:
+        df = pd.DataFrame([dict(r) for r in closed])
+        wins = (df["pnl"] > 0).mean() * 100
+        st.write(f"{len(df)} Trades · Trefferquote {de(wins, 0)} % · Summe G/V {de(df['pnl'].sum())}")
+        st.dataframe(df[["symbol", "side", "qty", "entry", "exit", "pnl", "close_reason",
+                         "opened_at", "closed_at"]], hide_index=True, use_container_width=True)
+    with st.expander("Konto zurücksetzen"):
+        start = st.number_input("Neues Startkapital", min_value=100.0, value=10_000.0, step=1000.0)
+        if st.button("Alles löschen und neu starten"):
+            account.reset(start)
+            st.rerun()
+
+# --- Protokoll ---------------------------------------------------------------
+else:
+    st.header("Protokoll der Analysen")
+    sym = st.selectbox("Filter", ["Alle"] + list(SYMBOLS),
+                       format_func=lambda s: s if s == "Alle" else label(s))
+    df = journal.entries(con, None if sym == "Alle" else sym)
+    if df.empty:
+        st.write("Noch keine Einträge. Analysen speichern unter „Übersicht“ oder „Chart & Analyse“.")
+    else:
+        current = {}
+        for s in df["symbol"].unique():
+            try:
+                current[s] = float(get_data(s, "1y")[0]["Close"].iloc[-1])
+            except Exception:  # noqa: BLE001
+                pass
+        ev = journal.evaluate(df, current)
+        rated = ev["richtig"].dropna()
+        if len(rated):
+            st.metric("Trefferquote der LONG/SHORT-Signale bisher",
+                      f"{de(rated.astype(bool).mean() * 100, 0)} %", help=f"{len(rated)} bewertete Signale")
+        show = ev[["created_at", "symbol", "signal", "score", "close", "kurs_jetzt",
+                   "veraenderung_%", "richtig", "source"]]
+        st.dataframe(show, hide_index=True, use_container_width=True)
+        pick = st.selectbox("Eintrag ansehen", ev["id"],
+                            format_func=lambda i: f"#{i} {ev.loc[ev['id'] == i, 'symbol'].iloc[0]} "
+                                                  f"{ev.loc[ev['id'] == i, 'created_at'].iloc[0]}")
+        row = ev[ev["id"] == pick].iloc[0]
+        st.markdown("**Gründe:** " + ", ".join(
+            f"{x['regel']} ({x['richtung']})" for x in json.loads(row["reasons"])))
+        st.text(row["explanation"])
+        st.download_button("Protokoll als CSV", ev.to_csv(index=False).encode("utf-8"),
+                           "protokoll.csv", "text/csv")
