@@ -29,6 +29,12 @@ CREATE TABLE IF NOT EXISTS positions (
     close_reason TEXT,
     note TEXT
 );
+CREATE TABLE IF NOT EXISTS watchlist (
+    symbol TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    grp TEXT NOT NULL,
+    pos INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS analyses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL,

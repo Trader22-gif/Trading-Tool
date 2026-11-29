@@ -9,7 +9,7 @@ import json
 import sqlite3
 from datetime import datetime
 
-TABLES = ["account", "positions", "analyses"]
+TABLES = ["account", "positions", "analyses", "watchlist"]
 VERSION = 1
 
 
@@ -31,8 +31,10 @@ def import_json(con: sqlite3.Connection, text: str | bytes) -> dict[str, int]:
     counts = {}
     with con:  # alles oder nichts
         for t in TABLES:
+            if t not in data:  # ältere Sicherung ohne diese Tabelle: aktuellen Stand behalten
+                continue
             cols = [r[1] for r in con.execute(f"PRAGMA table_info({t})")]
-            rows = data.get(t, [])
+            rows = data[t]
             con.execute(f"DELETE FROM {t}")
             for row in rows:
                 keys = [k for k in row if k in cols]

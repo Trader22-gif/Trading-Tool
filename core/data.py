@@ -6,6 +6,7 @@ Verbindung zu einem Broker und keine Möglichkeit, Orders zu senden.
 from __future__ import annotations
 
 import hashlib
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -58,10 +59,39 @@ def demo_data(symbol: str, days: int = 500, start_price: float | None = None) ->
     )
 
 
+class SymbolNotFound(ValueError):
+    pass
+
+
+_REACH = {"ok": None, "checked": 0.0}
+REACH_TTL = 600  # Sekunden
+
+
+def yahoo_reachable(probe: str = "SPY") -> bool:
+    """Prüft (zwischengespeichert), ob Yahoo Finance überhaupt antwortet."""
+    if _REACH["ok"] is None or time.time() - _REACH["checked"] > REACH_TTL:
+        try:
+            fetch_yahoo(probe, period="5d")
+            _REACH["ok"] = True
+        except Exception:
+            _REACH["ok"] = False
+        _REACH["checked"] = time.time()
+    return bool(_REACH["ok"])
+
+
 def load_prices(symbol: str, period: str = "2y", allow_demo: bool = True) -> PriceData:
+    """Echte Kurse; Demo-Daten nur, wenn Yahoo insgesamt nicht erreichbar ist.
+
+    Ein unbekanntes Symbol bei erreichbarem Yahoo ergibt SymbolNotFound –
+    damit Tippfehler nicht still durch Demo-Daten ersetzt werden.
+    """
     try:
-        return PriceData(symbol, fetch_yahoo(symbol, period), "yahoo")
-    except Exception:
+        df = fetch_yahoo(symbol, period)
+        _REACH.update(ok=True, checked=time.time())
+        return PriceData(symbol, df, "yahoo")
+    except Exception as e:
+        if yahoo_reachable():
+            raise SymbolNotFound(f"Symbol „{symbol}“ bei Yahoo Finance nicht gefunden.") from e
         if not allow_demo:
             raise
         days = {"6mo": 130, "1y": 260, "2y": 500, "5y": 1260}.get(period, 500)

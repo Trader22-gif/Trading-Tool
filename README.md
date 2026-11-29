@@ -48,10 +48,15 @@ Der Browser öffnet sich mit http://localhost:8501. (Vorher ggf. wieder `activat
 - **Protokoll** – alle gespeicherten Analysen mit Begründung; Vergleich mit der
   Kursentwicklung seitdem und Trefferquote; Export als CSV.
 
+## Watchlist bearbeiten
+
+Seite **„Watchlist“** in der App: Werte hinzufügen (Yahoo-Kürzel, z.B. `TSLA`, `SIE.DE`, `SI=F`)
+oder entfernen. Neue Kürzel werden bei Yahoo geprüft. Die Watchlist gehört zur Sicherung.
+In der Übersicht lässt sich nach Gruppe filtern (Aktien DE, Aktien US, ETFs, Gold & Rohstoffe).
+
 ## Anpassen: `config/watchlist.yaml`
 
-- **Symbole** im Yahoo-Finance-Format (Xetra mit `.DE`, Gold-Future `GC=F`).
-  Zusätzliche Symbole kann man auch links in der Seitenleiste eingeben.
+- **Start-Watchlist**: wird nur beim allerersten Start übernommen, danach gilt die App-Watchlist.
 - **Schwellen**: ab welchem Score ein LONG/SHORT-Signal entsteht.
 - **Eigene Strategien**: Bedingungen wie `[rsi, "<", 30]` oder `[close, ">", sma200]`.
 

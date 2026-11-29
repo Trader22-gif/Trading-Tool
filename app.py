@@ -10,10 +10,10 @@ import json
 import pandas as pd
 import streamlit as st
 
-from core import backup, journal
+from core import backup, journal, watchlist
 from core.charts import price_chart
 from core.config import load_config
-from core.data import load_prices
+from core.data import fetch_yahoo, load_prices, yahoo_reachable
 from core.db import connect
 from core.explain import explain
 from core.indicators import add_indicators
@@ -32,7 +32,8 @@ except LiveTradingForbidden as e:
 cfg = load_config()
 con = connect()
 account = PaperAccount(con)
-SYMBOLS = {s["symbol"]: s for s in cfg["symbols"]}
+watchlist.seed_from_config(con, cfg)
+SYMBOLS = {s["symbol"]: s for s in watchlist.load(con)}
 ICON = {"LONG": "▲ LONG", "SHORT": "▼ SHORT", "NEUTRAL": "● NEUTRAL"}
 
 
@@ -60,12 +61,10 @@ def label(sym: str) -> str:
 
 # --- Seitenleiste ------------------------------------------------------------
 st.sidebar.title("📈 Trading-Analyse")
-page = st.sidebar.radio("Bereich", ["Übersicht", "Chart & Analyse", "Papertrading", "Protokoll"])
+page = st.sidebar.radio("Bereich", ["Übersicht", "Chart & Analyse", "Papertrading", "Protokoll",
+                                   "Watchlist"])
 st.sidebar.caption("Nur Analyse und Papertrading mit virtuellem Geld. "
                    "Echter Handel ist in diesem Tool gesperrt.")
-extra = st.sidebar.text_input("Weiteres Symbol (Yahoo-Format, z.B. TSLA, BAS.DE)").strip().upper()
-if extra and extra not in SYMBOLS:
-    SYMBOLS[extra] = {"symbol": extra, "name": extra, "type": "eigene Auswahl"}
 
 
 with st.sidebar.expander("💾 Sicherung"):
@@ -77,7 +76,9 @@ with st.sidebar.expander("💾 Sicherung"):
     if up is not None and st.button("Einspielen (ersetzt alle Daten)"):
         try:
             n = backup.import_json(con, up.getvalue())
-            st.success(f"Wiederhergestellt: {n['positions']} Position(en), {n['analyses']} Analyse(n).")
+            st.success(f"Wiederhergestellt: {n['positions']} Position(en), {n['analyses']} Analyse(n). "
+                       "Seite wird neu geladen …")
+            st.rerun()
         except (ValueError, KeyError) as e:
             st.error(f"Sicherung ungültig: {e}")
 
@@ -91,30 +92,41 @@ def demo_warning(source: str):
 # --- Übersicht ---------------------------------------------------------------
 if page == "Übersicht":
     st.header("Übersicht Watchlist")
-    rows, any_demo = [], False
-    for sym, meta in SYMBOLS.items():
+    present = [g for g in watchlist.GROUPS if any(m["grp"] == g for m in SYMBOLS.values())]
+    grp = st.radio("Gruppe", ["Alle"] + present, horizontal=True)
+    selected = [s for s, m in SYMBOLS.items() if grp == "Alle" or m["grp"] == grp]
+    only_signals = st.toggle("Nur LONG/SHORT-Signale zeigen")
+    rows, any_demo, ok = [], False, []
+    bar = st.progress(0.0, text="Analysiere …")
+    for i, sym in enumerate(selected):
+        meta = SYMBOLS[sym]
+        bar.progress((i + 1) / max(len(selected), 1), text=f"Analysiere {meta['name']} …")
         try:
             ind, a, source = get_analysis(sym)
         except Exception as e:  # noqa: BLE001
-            rows.append({"Wert": label(sym), "Typ": meta.get("type", ""), "Signal": f"Fehler: {e}"})
+            rows.append({"Wert": label(sym), "Signal": f"⚠️ {e}", "Gruppe": meta["grp"]})
             continue
+        ok.append(sym)
         any_demo |= source == "demo"
+        if only_signals and a.signal == "NEUTRAL":
+            continue
         prev = ind["Close"].iloc[-2]
         rows.append({
-            "Wert": label(sym), "Typ": meta.get("type", ""), "Datum": a.date.strftime("%d.%m.%Y"),
+            "Wert": label(sym), "Signal": ICON[a.signal], "Score": de(a.score, 1, True),
             "Kurs": de(a.close), "Tag %": de((a.close / prev - 1) * 100) + " %",
-            "Signal": ICON[a.signal], "Score": de(a.score, 1, True),
             "RSI": de(a.values.get("rsi", float("nan")), 0),
             "Gründe": ", ".join(f"{'↑' if d > 0 else '↓'} {r.name}" for r, d in a.hits),
+            "Gruppe": meta["grp"], "Stand": a.date.strftime("%d.%m.%Y"),
         })
+    bar.empty()
     if any_demo:
         demo_warning("demo")
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.caption("▲ LONG = steigende Kurse wahrscheinlicher · ▼ SHORT = fallende Kurse "
                "wahrscheinlicher · ● NEUTRAL = keine klare Richtung. Details unter „Chart & Analyse“.")
     if st.button("Alle Analysen ins Protokoll schreiben"):
         n = 0
-        for sym in SYMBOLS:
+        for sym in ok:
             try:
                 ind, a, source = get_analysis(sym)
                 journal.log_analysis(con, a, explain(a), source)
@@ -140,7 +152,7 @@ elif page == "Chart & Analyse":
     _, score, _ = score_series(ind, cfg)
     sigs = signal_series(score, cfg)
     dark = st.get_option("theme.base") == "dark"
-    st.plotly_chart(price_chart(ind, sigs, label(sym), dark=dark), use_container_width=True)
+    st.plotly_chart(price_chart(ind, sigs, label(sym), dark=dark), width="stretch")
 
     st.subheader(ex.headline)
     m = st.columns(4)
@@ -241,7 +253,7 @@ elif page == "Papertrading":
         wins = (df["pnl"] > 0).mean() * 100
         st.write(f"{len(df)} Trades · Trefferquote {de(wins, 0)} % · Summe G/V {de(df['pnl'].sum())}")
         st.dataframe(df[["symbol", "side", "qty", "entry", "exit", "pnl", "close_reason",
-                         "opened_at", "closed_at"]], hide_index=True, use_container_width=True)
+                         "opened_at", "closed_at"]], hide_index=True, width="stretch")
     with st.expander("Konto zurücksetzen"):
         start = st.number_input("Neues Startkapital", min_value=100.0, value=10_000.0, step=1000.0)
         if st.button("Alles löschen und neu starten"):
@@ -249,7 +261,7 @@ elif page == "Papertrading":
             st.rerun()
 
 # --- Protokoll ---------------------------------------------------------------
-else:
+elif page == "Protokoll":
     st.header("Protokoll der Analysen")
     sym = st.selectbox("Filter", ["Alle"] + list(SYMBOLS),
                        format_func=lambda s: s if s == "Alle" else label(s))
@@ -270,7 +282,7 @@ else:
                       f"{de(rated.astype(bool).mean() * 100, 0)} %", help=f"{len(rated)} bewertete Signale")
         show = ev[["created_at", "symbol", "signal", "score", "close", "kurs_jetzt",
                    "veraenderung_%", "richtig", "source"]]
-        st.dataframe(show, hide_index=True, use_container_width=True)
+        st.dataframe(show, hide_index=True, width="stretch")
         pick = st.selectbox("Eintrag ansehen", ev["id"],
                             format_func=lambda i: f"#{i} {ev.loc[ev['id'] == i, 'symbol'].iloc[0]} "
                                                   f"{ev.loc[ev['id'] == i, 'created_at'].iloc[0]}")
@@ -280,3 +292,52 @@ else:
         st.text(row["explanation"])
         st.download_button("Protokoll als CSV", ev.to_csv(index=False).encode("utf-8"),
                            "protokoll.csv", "text/csv")
+
+# --- Watchlist ---------------------------------------------------------------
+else:
+    st.header("Watchlist bearbeiten")
+    with st.form("add", clear_on_submit=True):
+        st.markdown("**Wert hinzufügen**")
+        c = st.columns([2, 3, 2])
+        sym_in = c[0].text_input("Symbol (Yahoo)", placeholder="z.B. TSLA, BAS.DE, SI=F")
+        name_in = c[1].text_input("Name (optional)", placeholder="z.B. Tesla")
+        grp_in = c[2].selectbox("Gruppe", watchlist.GROUPS, index=watchlist.GROUPS.index("Sonstige"))
+        st.caption("Symbole findest du auf finance.yahoo.com über die Suche (oben steht das Kürzel). "
+                   "Deutsche Werte an Xetra enden auf .DE, z.B. Siemens = SIE.DE.")
+        if st.form_submit_button("Hinzufügen"):
+            sym = watchlist.normalize(sym_in)
+            try:
+                if not sym:
+                    raise ValueError("Bitte ein Symbol angeben.")
+                if watchlist.contains(con, sym):
+                    raise ValueError(f"„{sym}“ ist schon in der Watchlist.")
+                checked = True
+                try:
+                    fetch_yahoo(sym, period="5d")
+                except Exception:  # noqa: BLE001
+                    if yahoo_reachable():
+                        raise ValueError(f"„{sym}“ wurde bei Yahoo Finance nicht gefunden. "
+                                         "Bitte Schreibweise prüfen.") from None
+                    checked = False
+                watchlist.add(con, sym, name_in, grp_in)
+                if checked:
+                    st.toast(f"„{sym}“ hinzugefügt.", icon="✅")
+                else:
+                    st.toast(f"„{sym}“ hinzugefügt, konnte aber nicht geprüft werden "
+                             "(Yahoo Finance nicht erreichbar).", icon="⚠️")
+                st.rerun()
+            except ValueError as e:
+                st.error(str(e))
+
+    st.caption(f"{len(SYMBOLS)} Werte. Tipp: Watchlist gehört zur Sicherung (Seitenleiste).")
+    for g in watchlist.GROUPS:
+        items = [m for m in SYMBOLS.values() if m["grp"] == g]
+        if not items:
+            continue
+        with st.expander(f"{g} ({len(items)})", expanded=False):
+            for m in items:
+                c = st.columns([5, 1])
+                c[0].write(f"{m['name']} · `{m['symbol']}`")
+                if c[1].button("Entfernen", key=f"rm_{m['symbol']}"):
+                    watchlist.remove(con, m["symbol"])
+                    st.rerun()

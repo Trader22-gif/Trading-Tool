@@ -1,14 +1,61 @@
-# Watchlist: Symbole im Yahoo-Finance-Format.
-# Deutsche Börse (Xetra): Endung .DE  ·  Gold-Future: GC=F
+# Start-Watchlist: wird nur beim allerersten Start in die App übernommen.
+# Danach die Watchlist direkt in der App (Seite „Watchlist“) bearbeiten.
+# Gruppen: Aktien DE, Aktien US, ETFs, Gold & Rohstoffe, Sonstige
 symbols:
-  - {symbol: AAPL,    name: Apple,                    type: Aktie}
-  - {symbol: MSFT,    name: Microsoft,                type: Aktie}
-  - {symbol: NVDA,    name: Nvidia,                   type: Aktie}
-  - {symbol: SAP.DE,  name: SAP,                      type: Aktie}
-  - {symbol: SPY,     name: "S&P 500 ETF",            type: ETF}
-  - {symbol: EUNL.DE, name: "iShares MSCI World ETF", type: ETF}
-  - {symbol: GC=F,    name: "Gold (Future)",          type: Gold}
-  - {symbol: 4GLD.DE, name: "Xetra-Gold",             type: Gold}
+  # Aktien DE
+  - {symbol: "SAP.DE", name: "SAP", group: "Aktien DE"}
+  - {symbol: "SIE.DE", name: "Siemens", group: "Aktien DE"}
+  - {symbol: "ALV.DE", name: "Allianz", group: "Aktien DE"}
+  - {symbol: "DTE.DE", name: "Deutsche Telekom", group: "Aktien DE"}
+  - {symbol: "AIR.DE", name: "Airbus", group: "Aktien DE"}
+  - {symbol: "MBG.DE", name: "Mercedes-Benz", group: "Aktien DE"}
+  - {symbol: "BMW.DE", name: "BMW", group: "Aktien DE"}
+  - {symbol: "BAS.DE", name: "BASF", group: "Aktien DE"}
+  - {symbol: "BAYN.DE", name: "Bayer", group: "Aktien DE"}
+  - {symbol: "MUV2.DE", name: "Münchener Rück", group: "Aktien DE"}
+  - {symbol: "IFX.DE", name: "Infineon", group: "Aktien DE"}
+  - {symbol: "RHM.DE", name: "Rheinmetall", group: "Aktien DE"}
+  - {symbol: "DBK.DE", name: "Deutsche Bank", group: "Aktien DE"}
+  - {symbol: "DHL.DE", name: "DHL Group", group: "Aktien DE"}
+  - {symbol: "ADS.DE", name: "Adidas", group: "Aktien DE"}
+  - {symbol: "VOW3.DE", name: "Volkswagen Vz.", group: "Aktien DE"}
+  - {symbol: "EOAN.DE", name: "E.ON", group: "Aktien DE"}
+  - {symbol: "RWE.DE", name: "RWE", group: "Aktien DE"}
+  - {symbol: "DB1.DE", name: "Deutsche Börse", group: "Aktien DE"}
+  - {symbol: "HEN3.DE", name: "Henkel Vz.", group: "Aktien DE"}
+  - {symbol: "MRK.DE", name: "Merck KGaA", group: "Aktien DE"}
+  - {symbol: "SHL.DE", name: "Siemens Healthineers", group: "Aktien DE"}
+  - {symbol: "CBK.DE", name: "Commerzbank", group: "Aktien DE"}
+  - {symbol: "ENR.DE", name: "Siemens Energy", group: "Aktien DE"}
+  - {symbol: "MTX.DE", name: "MTU Aero Engines", group: "Aktien DE"}
+  - {symbol: "VNA.DE", name: "Vonovia", group: "Aktien DE"}
+  - {symbol: "HNR1.DE", name: "Hannover Rück", group: "Aktien DE"}
+  - {symbol: "BEI.DE", name: "Beiersdorf", group: "Aktien DE"}
+  # Aktien US
+  - {symbol: "AAPL", name: "Apple", group: "Aktien US"}
+  - {symbol: "MSFT", name: "Microsoft", group: "Aktien US"}
+  - {symbol: "NVDA", name: "Nvidia", group: "Aktien US"}
+  - {symbol: "AMZN", name: "Amazon", group: "Aktien US"}
+  - {symbol: "GOOGL", name: "Alphabet (Google)", group: "Aktien US"}
+  - {symbol: "META", name: "Meta", group: "Aktien US"}
+  - {symbol: "TSLA", name: "Tesla", group: "Aktien US"}
+  - {symbol: "AMD", name: "AMD", group: "Aktien US"}
+  - {symbol: "NFLX", name: "Netflix", group: "Aktien US"}
+  - {symbol: "AVGO", name: "Broadcom", group: "Aktien US"}
+  # ETFs
+  - {symbol: "VWCE.DE", name: "Vanguard FTSE All-World", group: "ETFs"}
+  - {symbol: "2B76.DE", name: "iShares Automation & Robotics", group: "ETFs"}
+  - {symbol: "EUNK.DE", name: "iShares Core MSCI Europe", group: "ETFs"}
+  - {symbol: "EUNL.DE", name: "iShares Core MSCI World", group: "ETFs"}
+  - {symbol: "SPY", name: "SPDR S&P 500", group: "ETFs"}
+  - {symbol: "EXS1.DE", name: "iShares Core DAX", group: "ETFs"}
+  - {symbol: "EQQQ.DE", name: "Invesco Nasdaq-100", group: "ETFs"}
+  - {symbol: "IS3N.DE", name: "iShares Core MSCI EM IMI", group: "ETFs"}
+  - {symbol: "EXSA.DE", name: "iShares STOXX Europe 600", group: "ETFs"}
+  - {symbol: "VGWD.DE", name: "Vanguard FTSE All-World High Dividend", group: "ETFs"}
+  # Gold & Rohstoffe
+  - {symbol: "GC=F", name: "Gold (Future)", group: "Gold & Rohstoffe"}
+  - {symbol: "4GLD.DE", name: "Xetra-Gold", group: "Gold & Rohstoffe"}
 
 # Schwellen für das Gesamtsignal (Summe der Regel-Punkte)
 signal:
