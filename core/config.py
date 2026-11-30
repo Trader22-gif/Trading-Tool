@@ -17,5 +17,7 @@ def load_config(path: Path = CONFIG_FILE) -> dict:
     cfg.setdefault("signal", {})
     cfg["signal"].setdefault("long_threshold", 2.5)
     cfg["signal"].setdefault("short_threshold", -2.5)
+    cfg["signal"].setdefault("long_exit", 0.0)
+    cfg["signal"].setdefault("short_exit", 0.0)
     cfg.setdefault("strategies", [])
     return cfg

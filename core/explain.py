@@ -114,6 +114,10 @@ class Explanation:
         return "\n".join(parts)
 
 
+def _wann(days: int) -> str:
+    return "heute" if days == 0 else ("vor 1 Handelstag" if days == 1 else f"vor {days} Handelstagen")
+
+
 def trade_plan(a: Analysis, side: str, atr_mult: float = 2.0) -> TradePlan:
     v, c = a.values, a.close
     atr = v.get("atr", c * 0.02)
@@ -176,6 +180,10 @@ def explain(a: Analysis) -> Explanation:
         ]
     else:
         headline = f"{a.symbol}: NEUTRAL – keine klare Richtung"
+        ev0 = a.events
+        if ev0 is not None and ev0.ended and ev0.ended_days is not None and ev0.ended_days < 5:
+            headline = (f"{a.symbol}: ✕ VERKAUFSSIGNAL – Long beenden" if ev0.ended == LONG
+                        else f"{a.symbol}: ✕ SHORT EINDECKEN – Short beenden")
         summary = (f"Die Signale reichen nicht für eine klare Einschätzung "
                    f"(Score {_f(a.score, 1, True)}; {_f(a.bull_points, 1)} Punkte für steigende, "
                    f"{_f(a.bear_points, 1)} für fallende Kurse).")
@@ -184,6 +192,23 @@ def explain(a: Analysis) -> Explanation:
             behaviour.append(
                 f"Beobachten: Ein Schluss über {_f(v['high20'])} wäre ein Long-Hinweis, "
                 f"ein Schluss unter {_f(v['low20'])} ein Short-Hinweis.")
+
+    ev = a.events
+    if ev is not None:
+        if ev.ended == LONG and ev.ended_days is not None and ev.ended_days < 5:
+            behaviour.insert(0, f"Verkaufssignal ({_wann(ev.ended_days)}): Das LONG-Signal ist beendet, "
+                                "weil der Score deutlich gefallen ist. Long-Positionen verkaufen bzw. "
+                                "Gewinne sichern.")
+        elif ev.ended == SHORT and ev.ended_days is not None and ev.ended_days < 5:
+            behaviour.insert(0, f"Short eindecken ({_wann(ev.ended_days)}): Das SHORT-Signal ist beendet, "
+                                "weil der Score deutlich gestiegen ist. Short-Positionen schließen.")
+        if ev.current in (LONG, SHORT):
+            art = "Kaufsignal Long" if ev.current == LONG else "Einstiegssignal Short"
+            behaviour.insert(0, f"{art} seit {ev.since:%d.%m.%Y} ({_wann(ev.days_since)}), "
+                                f"Kurs damals {_f(ev.entry_price)}.")
+            if a.raw_signal == NEUTRAL:
+                behaviour.append("Das Signal ist noch aktiv, aber schwächer geworden. Ein Verkaufssignal "
+                                 "kommt erst, wenn der Score deutlich weiter zurückgeht.")
 
     if a.conflicting:
         behaviour.insert(0, "Achtung, widersprüchliche Signale: Kurzfristige und langfristige "

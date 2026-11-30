@@ -30,17 +30,23 @@ def price_chart(ind: pd.DataFrame, signals: pd.Series, title: str, dark: bool = 
         fig.add_trace(go.Scatter(x=ind.index, y=ind[col], line=dict(width=2, color=color),
                                  name=label, hovertemplate="%{y:.2f}"), row=1, col=1)
 
-    # Nur Richtungswechsel markieren: erstes LONG nach einem SHORT und umgekehrt
-    direction = signals.where(signals.isin(["LONG", "SHORT"])).ffill()
-    for sig, sym, color, ycol, off in [("LONG", "triangle-up", UP, "Low", 0.985),
-                                       ("SHORT", "triangle-down", DOWN, "High", 1.015)]:
-        m = (signals == sig) & (direction.shift(1) != sig)
+    # Einstiege (▲ Kauf Long, ▼ Einstieg Short) und Ausstiege (✕ Verkaufssignal) aus dem Zustand
+    prev = signals.shift(1)
+    marks = [
+        ("Kauf Long", (signals == "LONG") & (prev != "LONG"), "triangle-up", UP, "Low", 0.985),
+        ("Einstieg Short", (signals == "SHORT") & (prev != "SHORT"), "triangle-down", DOWN, "High", 1.015),
+        ("Verkauf (Long beendet)", (prev == "LONG") & (signals != "LONG") & signals.notna(),
+         "x", MUTED, "High", 1.03),
+        ("Short eindecken", (prev == "SHORT") & (signals != "SHORT") & signals.notna(),
+         "x", MUTED, "Low", 0.97),
+    ]
+    for name, m, sym, color, ycol, off in marks:
         if m.any():
             fig.add_trace(go.Scatter(
-                x=ind.index[m], y=ind.loc[m, ycol] * off, mode="markers", name=f"{sig}-Signal",
+                x=ind.index[m], y=ind.loc[m, ycol] * off, mode="markers", name=name,
                 marker=dict(symbol=sym, size=12, color=color,
                             line=dict(width=2, color="#191919" if dark else "#ffffff")),
-                hovertemplate=f"{sig}-Signal<br>%{{x|%d.%m.%Y}}<extra></extra>"), row=1, col=1)
+                hovertemplate=f"{name}<br>%{{x|%d.%m.%Y}}<extra></extra>"), row=1, col=1)
 
     fig.add_trace(go.Scatter(x=ind.index, y=ind["rsi"], line=dict(width=2, color=SERIES["sma50"]),
                              name="RSI", hovertemplate="%{y:.1f}"), row=2, col=1)

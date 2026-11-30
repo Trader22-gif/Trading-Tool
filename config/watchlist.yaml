@@ -59,9 +59,13 @@ symbols:
   - {symbol: "4GLD.DE", name: "Xetra-Gold", group: "Gold & Rohstoffe"}
 
 # Schwellen für das Gesamtsignal (Summe der Regel-Punkte)
+# Einstieg: ab long_threshold (Kauf Long) bzw. short_threshold (Einstieg Short).
+# Ausstieg (Verkaufssignal): wenn der Score zurückfällt auf long_exit bzw. short_exit.
 signal:
   long_threshold: 2.5
   short_threshold: -2.5
+  long_exit: 0.0
+  short_exit: 0.0
 
 # Eigene Long-/Short-Strategien. Alle Bedingungen müssen gleichzeitig erfüllt sein.
 # Verfügbare Werte: close, sma20, sma50, sma200, ema20, rsi, macd, macd_signal,

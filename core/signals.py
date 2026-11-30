@@ -94,6 +94,8 @@ class Analysis:
     max_score: float
     hits: list[tuple[Rule, int]]  # (Regel, Richtung) der aktiven Regeln
     values: dict = field(default_factory=dict)
+    raw_signal: str = NEUTRAL          # Signal nur aus dem heutigen Score (ohne Hysterese)
+    events: "StateEvents | None" = None
 
     @property
     def strength(self) -> float:
@@ -137,7 +139,76 @@ def signal_series(score: pd.Series, cfg: dict) -> pd.Series:
     return score.map(lambda s: classify(s, cfg) if pd.notna(s) else None)
 
 
-def analyze(symbol: str, ind: pd.DataFrame, cfg: dict) -> Analysis:
+def position_state(score: pd.Series, cfg: dict) -> pd.Series:
+    """Zustand je Tag mit Hysterese: Einstieg bei starkem Score, Ausstieg erst bei deutlichem Rückgang.
+
+    LONG beginnt bei Score >= long_threshold und endet bei Score <= long_exit.
+    SHORT beginnt bei Score <= short_threshold und endet bei Score >= short_exit.
+    Ein starkes Gegensignal wechselt direkt die Richtung.
+    """
+    sig = cfg.get("signal", {})
+    lt, st_ = sig.get("long_threshold", 2.5), sig.get("short_threshold", -2.5)
+    lx, sx = sig.get("long_exit", 0.0), sig.get("short_exit", 0.0)
+    out, cur = [], NEUTRAL
+    for v in score.to_numpy():
+        if np.isnan(v):
+            out.append(None)
+            cur = NEUTRAL
+            continue
+        if v >= lt:
+            cur = LONG
+        elif v <= st_:
+            cur = SHORT
+        elif cur == LONG and v <= lx:
+            cur = NEUTRAL
+        elif cur == SHORT and v >= sx:
+            cur = NEUTRAL
+        out.append(cur)
+    return pd.Series(out, index=score.index, dtype=object)
+
+
+@dataclass
+class StateEvents:
+    """Was sich in den letzten Handelstagen am Zustand geändert hat."""
+    current: str
+    since: pd.Timestamp            # Beginn des aktuellen Zustands
+    days_since: int                # Handelstage seit Beginn (0 = heute)
+    ended: str | None = None       # LONG/SHORT, das kürzlich endete (Ausstiegssignal)
+    ended_on: pd.Timestamp | None = None
+    ended_days: int | None = None
+    entry_price: float | None = None   # Kurs am Beginn des aktuellen Zustands
+    ended_entry_price: float | None = None  # Einstiegskurs der beendeten Phase
+
+    def is_new_entry(self, window: int) -> bool:
+        return self.current in (LONG, SHORT) and self.days_since < window
+
+    def is_recent_exit(self, window: int) -> bool:
+        return self.ended is not None and self.ended_days is not None and self.ended_days < window
+
+
+def state_events(state: pd.Series, close: pd.Series, window: int = 5) -> StateEvents:
+    st_ = state.dropna()
+    if st_.empty:
+        raise ValueError("Kein Zustand berechenbar.")
+    vals = st_.to_numpy()
+    n = len(vals)
+    cur = vals[-1]
+    i = n - 1
+    while i > 0 and vals[i - 1] == cur:
+        i -= 1
+    ev = StateEvents(current=cur, since=st_.index[i], days_since=n - 1 - i,
+                     entry_price=float(close.loc[st_.index[i]]))
+    # Endete kurz vorher eine LONG/SHORT-Phase? (Wechsel bei Index i)
+    if i > 0 and vals[i - 1] in (LONG, SHORT) and n - 1 - i < window:
+        j = i - 1
+        while j > 0 and vals[j - 1] == vals[i - 1]:
+            j -= 1
+        ev.ended, ev.ended_on, ev.ended_days = vals[i - 1], st_.index[i], n - 1 - i
+        ev.ended_entry_price = float(close.loc[st_.index[j]])
+    return ev
+
+
+def analyze(symbol: str, ind: pd.DataFrame, cfg: dict, window: int = 5) -> Analysis:
     votes, score, rules = score_series(ind, cfg)
     valid = score.dropna()
     if valid.empty:
@@ -149,7 +220,10 @@ def analyze(symbol: str, ind: pd.DataFrame, cfg: dict) -> Analysis:
     keys = ["close", "sma20", "sma50", "sma200", "rsi", "macd", "macd_signal",
             "bb_upper", "bb_lower", "atr", "high20", "low20", "support", "resistance"]
     values = {k: float(ind.loc[date, k]) for k in keys if pd.notna(ind.loc[date, k])}
+    state = position_state(score, cfg)
+    ev = state_events(state, ind["close"], window)
     return Analysis(
-        symbol=symbol, date=date, close=values["close"], signal=classify(s, cfg), score=s,
+        symbol=symbol, date=date, close=values["close"], signal=ev.current, score=s,
         max_score=sum(r.weight for r in rules), hits=hits, values=values,
+        raw_signal=classify(s, cfg), events=ev,
     )

@@ -39,7 +39,9 @@ Der Browser öffnet sich mit http://localhost:8501. (Vorher ggf. wieder `activat
 
 ## Bedienung
 
-- **Übersicht** – alle Werte der Watchlist mit Signal (▲ LONG / ▼ SHORT / ● NEUTRAL), Score und Gründen.
+- **Heute** (Startseite) – Tagesbericht: neue ▲ Kaufsignale Long, ▼ Einstiegssignale Short und
+  ✕ Verkaufssignale (Long verkaufen / Short eindecken) der letzten 5 Handelstage, dazu
+  Papertrading-Positionen mit Handlungsbedarf. Darunter alle Werte der Watchlist mit Signal.
 - **Chart & Analyse** – Kerzenchart mit Durchschnitten (20/50/200), Bollinger-Bändern,
   Signal-Pfeilen, RSI und MACD; darunter die Erklärung mit Einstieg, Stop-Loss und Kursziel.
   Von hier aus lässt sich die Analyse protokollieren oder ein Papertrade eröffnen.
@@ -73,7 +75,10 @@ In der Übersicht lässt sich nach Gruppe filtern (Aktien DE, Aktien US, ETFs, G
 | Ausbruch 20-Tage-Spanne | 1,5 | über 20-Tage-Hoch | unter 20-Tage-Tief |
 | eigene Strategien | frei | | |
 
-Summe ≥ 2,5 → LONG, ≤ −2,5 → SHORT, sonst NEUTRAL.
+Einstieg: Summe ≥ 2,5 → Kaufsignal LONG, ≤ −2,5 → Einstiegssignal SHORT.
+Ausstieg (Verkaufssignal): ein LONG endet erst, wenn die Summe auf 0 oder darunter fällt (nichts spricht mehr dafür),
+ein SHORT, wenn sie auf 0 oder darüber steigt. Diese „Hysterese“ verhindert ständiges Hin- und
+Herspringen. Alle Schwellen stehen in `config/watchlist.yaml` unter `signal`.
 Stop-Loss = 2 × ATR (durchschnittliche Tagesschwankung), Ziel = nächster Widerstand/Unterstützung.
 
 ## Demo-Modus

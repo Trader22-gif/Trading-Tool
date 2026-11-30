@@ -6,11 +6,13 @@ Echter Handel ist ausgeschlossen (siehe core/safety.py).
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 
 import pandas as pd
 import streamlit as st
 
-from core import backup, journal, watchlist
+from core import backup, daily, journal, watchlist
 from core.charts import price_chart
 from core.config import load_config
 from core.data import fetch_yahoo, load_prices, yahoo_reachable
@@ -19,7 +21,7 @@ from core.explain import explain
 from core.indicators import add_indicators
 from core.paper import PaperAccount
 from core.safety import LiveTradingForbidden, assert_no_live_trading
-from core.signals import analyze, score_series, signal_series
+from core.signals import analyze, position_state, score_series
 
 st.set_page_config(page_title="Trading-Analyse", page_icon="📈", layout="wide")
 
@@ -47,6 +49,24 @@ def get_data(symbol: str, period: str):
     return pdata.df, pdata.source
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def get_many(symbols: tuple[str, ...], period: str = "2y") -> dict:
+    """Lädt viele Werte parallel. Ergebnis je Symbol: (df, source) oder Fehlertext."""
+    def one(sym):
+        try:
+            p = load_prices(sym, period)
+            return sym, (p.df, p.source)
+        except Exception as e:  # noqa: BLE001
+            return sym, str(e)
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return dict(ex.map(one, symbols))
+
+
+def go_details(sym: str):
+    st.session_state["page"] = "Chart & Analyse"
+    st.session_state["chart_sym"] = sym
+
+
 def get_analysis(symbol: str, period: str = "2y"):
     df, source = get_data(symbol, period)
     ind = add_indicators(df)
@@ -61,8 +81,8 @@ def label(sym: str) -> str:
 
 # --- Seitenleiste ------------------------------------------------------------
 st.sidebar.title("📈 Trading-Analyse")
-page = st.sidebar.radio("Bereich", ["Übersicht", "Chart & Analyse", "Papertrading", "Protokoll",
-                                   "Watchlist"])
+page = st.sidebar.radio("Bereich", ["Heute", "Chart & Analyse", "Papertrading", "Protokoll",
+                                   "Watchlist"], key="page")
 st.sidebar.caption("Nur Analyse und Papertrading mit virtuellem Geld. "
                    "Echter Handel ist in diesem Tool gesperrt.")
 
@@ -89,56 +109,123 @@ def demo_warning(source: str):
                    "(zufällig erzeugt). Die Analyse ist dann nur ein Funktionstest.", icon="⚠️")
 
 
-# --- Übersicht ---------------------------------------------------------------
-if page == "Übersicht":
-    st.header("Übersicht Watchlist")
+# --- Heute: Tagesbericht + Übersicht ----------------------------------------
+def event_card(e: daily.Event, verb: str):
+    with st.container(border=True):
+        top = st.columns([5, 2])
+        chg = e.change_pct
+        seit = f" · seitdem {de(chg, 1, True)} %" if chg is not None and e.days_ago > 0 else ""
+        top[0].markdown(f"**{label(e.symbol)}**  \n{verb} {e.when} ({e.date:%d.%m.}) · "
+                        f"Kurs {de(e.price_now)}{seit}")
+        top[1].button("Details", key=f"det_{e.kind}_{e.symbol}", on_click=go_details, args=(e.symbol,))
+        info = []
+        if e.reasons:
+            info.append("Gründe: " + ", ".join(e.reasons[:3]))
+        if e.stop is not None:
+            info.append(f"Stop-Loss ≈ {de(e.stop)} · Ziel ≈ {de(e.target)}")
+        if info:
+            st.caption(" · ".join(info))
+
+
+if page == "Heute":
+    st.header(f"Tagesbericht vom {date.today():%d.%m.%Y}")
+    with st.spinner(f"Analysiere {len(SYMBOLS)} Werte …"):
+        data = get_many(tuple(SYMBOLS), "2y")
+    results, errors, any_demo = {}, {}, False
+    for sym in SYMBOLS:
+        d = data.get(sym)
+        if isinstance(d, str) or d is None:
+            errors[sym] = d or "keine Daten"
+            continue
+        df, source = d
+        try:
+            ind = add_indicators(df)
+            results[sym] = (ind, analyze(sym, ind, cfg), source)
+            any_demo |= source == "demo"
+        except Exception as e:  # noqa: BLE001
+            errors[sym] = str(e)
+    if any_demo:
+        demo_warning("demo")
+
+    report = daily.build_report([(a, SYMBOLS[s]["name"]) for s, (_, a, _) in results.items()],
+                                account.open_positions())
+    st.caption(f"Signale der letzten {daily.WINDOW} Handelstage für {len(results)} Werte. "
+               "Neueste zuerst.")
+
+    st.subheader(f"▲ Kaufsignale Long ({len(report.kauf_long)})")
+    for e in report.kauf_long:
+        event_card(e, "Kaufsignal")
+    if not report.kauf_long:
+        st.write("Zurzeit keine neuen Kaufsignale.")
+
+    st.subheader(f"▼ Einstiegssignale Short ({len(report.einstieg_short)})")
+    for e in report.einstieg_short:
+        event_card(e, "Short-Signal")
+    if not report.einstieg_short:
+        st.write("Zurzeit keine neuen Short-Signale.")
+
+    st.subheader(f"✕ Verkaufssignale ({len(report.verkauf)})")
+    for e in report.verkauf:
+        event_card(e, "Long verkaufen –" if e.kind == daily.VERKAUF_LONG else "Short eindecken –")
+    if not report.verkauf:
+        st.write("Zurzeit keine Verkaufssignale.")
+
+    if account.open_positions():
+        st.subheader(f"🔔 Deine Papertrading-Positionen ({len(report.alerts)} mit Handlungsbedarf)")
+        for al in report.alerts:
+            st.warning(f"**{label(al.symbol)}** ({al.side}): {al.text}")
+        if not report.alerts:
+            st.write("Alle offenen Positionen passen zum aktuellen Signal.")
+
+    st.caption("Kaufsignal = Score steigt über +2,5 · Short-Signal = Score fällt unter −2,5 · "
+               "Verkaufssignal = ein bestehendes Signal endet, weil der Score auf 0 zurückgeht. "
+               "Automatische technische Auswertung – keine Anlageberatung.")
+    if errors:
+        with st.expander(f"⚠️ {len(errors)} Werte konnten nicht geladen werden"):
+            for sym, err in errors.items():
+                st.write(f"{label(sym)}: {err}")
+
+    st.divider()
+    st.subheader("Alle Werte")
     present = [g for g in watchlist.GROUPS if any(m["grp"] == g for m in SYMBOLS.values())]
     grp = st.radio("Gruppe", ["Alle"] + present, horizontal=True)
-    selected = [s for s, m in SYMBOLS.items() if grp == "Alle" or m["grp"] == grp]
     only_signals = st.toggle("Nur LONG/SHORT-Signale zeigen")
-    rows, any_demo, ok = [], False, []
-    bar = st.progress(0.0, text="Analysiere …")
-    for i, sym in enumerate(selected):
-        meta = SYMBOLS[sym]
-        bar.progress((i + 1) / max(len(selected), 1), text=f"Analysiere {meta['name']} …")
-        try:
-            ind, a, source = get_analysis(sym)
-        except Exception as e:  # noqa: BLE001
-            rows.append({"Wert": label(sym), "Signal": f"⚠️ {e}", "Gruppe": meta["grp"]})
+    rows = []
+    for sym, meta in SYMBOLS.items():
+        if grp != "Alle" and meta["grp"] != grp:
             continue
-        ok.append(sym)
-        any_demo |= source == "demo"
+        if sym in errors:
+            rows.append({"Wert": label(sym), "Signal": f"⚠️ {errors[sym]}", "Gruppe": meta["grp"]})
+            continue
+        ind, a, _ = results[sym]
         if only_signals and a.signal == "NEUTRAL":
             continue
         prev = ind["Close"].iloc[-2]
+        ev = a.events
+        seit = f"{ev.since:%d.%m.%Y}" if ev and a.signal != "NEUTRAL" else ""
         rows.append({
-            "Wert": label(sym), "Signal": ICON[a.signal], "Score": de(a.score, 1, True),
+            "Wert": label(sym), "Signal": ICON[a.signal], "Seit": seit, "Score": de(a.score, 1, True),
             "Kurs": de(a.close), "Tag %": de((a.close / prev - 1) * 100) + " %",
             "RSI": de(a.values.get("rsi", float("nan")), 0),
             "Gründe": ", ".join(f"{'↑' if d > 0 else '↓'} {r.name}" for r, d in a.hits),
             "Gruppe": meta["grp"], "Stand": a.date.strftime("%d.%m.%Y"),
         })
-    bar.empty()
-    if any_demo:
-        demo_warning("demo")
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.caption("▲ LONG = steigende Kurse wahrscheinlicher · ▼ SHORT = fallende Kurse "
                "wahrscheinlicher · ● NEUTRAL = keine klare Richtung. Details unter „Chart & Analyse“.")
     if st.button("Alle Analysen ins Protokoll schreiben"):
         n = 0
-        for sym in ok:
-            try:
-                ind, a, source = get_analysis(sym)
-                journal.log_analysis(con, a, explain(a), source)
-                n += 1
-            except Exception:  # noqa: BLE001
-                pass
+        for sym, (_, a, source) in results.items():
+            journal.log_analysis(con, a, explain(a), source)
+            n += 1
         st.success(f"{n} Analysen protokolliert.")
 
 # --- Chart & Analyse ---------------------------------------------------------
 elif page == "Chart & Analyse":
     c1, c2 = st.columns([3, 1])
-    sym = c1.selectbox("Wert", list(SYMBOLS), format_func=label)
+    if st.session_state.get("chart_sym") not in SYMBOLS:
+        st.session_state.pop("chart_sym", None)
+    sym = c1.selectbox("Wert", list(SYMBOLS), format_func=label, key="chart_sym")
     period = c2.selectbox("Zeitraum", ["1y", "2y", "5y"], index=1,
                           format_func={"1y": "1 Jahr", "2y": "2 Jahre", "5y": "5 Jahre"}.get)
     try:
@@ -150,7 +237,7 @@ elif page == "Chart & Analyse":
     ex = explain(a)
 
     _, score, _ = score_series(ind, cfg)
-    sigs = signal_series(score, cfg)
+    sigs = position_state(score, cfg)
     dark = st.get_option("theme.base") == "dark"
     st.plotly_chart(price_chart(ind, sigs, label(sym), dark=dark), width="stretch")
 
@@ -267,7 +354,7 @@ elif page == "Protokoll":
                        format_func=lambda s: s if s == "Alle" else label(s))
     df = journal.entries(con, None if sym == "Alle" else sym)
     if df.empty:
-        st.write("Noch keine Einträge. Analysen speichern unter „Übersicht“ oder „Chart & Analyse“.")
+        st.write("Noch keine Einträge. Analysen speichern unter „Heute“ oder „Chart & Analyse“.")
     else:
         current = {}
         for s in df["symbol"].unique():
