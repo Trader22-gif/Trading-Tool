@@ -44,6 +44,7 @@ symbols:
   - {symbol: "AVGO", name: "Broadcom", group: "Aktien US"}
   # ETFs
   - {symbol: "VWCE.DE", name: "Vanguard FTSE All-World", group: "ETFs"}
+  - {symbol: "VGLA.DE", name: "Vanguard FTSE Global All Cap", group: "ETFs"}
   - {symbol: "2B76.DE", name: "iShares Automation & Robotics", group: "ETFs"}
   - {symbol: "EUNK.DE", name: "iShares Core MSCI Europe", group: "ETFs"}
   - {symbol: "EUNL.DE", name: "iShares Core MSCI World", group: "ETFs"}

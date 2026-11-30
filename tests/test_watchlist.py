@@ -16,7 +16,7 @@ def test_seed_once_from_config(con):
     assert n == len(cfg["symbols"]) >= 50
     assert watchlist.seed_from_config(con, cfg) == 0  # zweiter Start: nichts doppelt
     syms = [w["symbol"] for w in watchlist.load(con)]
-    for wanted in ["VWCE.DE", "2B76.DE", "EUNK.DE", "SAP.DE", "TSLA", "GC=F"]:
+    for wanted in ["VWCE.DE", "VGLA.DE", "2B76.DE", "EUNK.DE", "SAP.DE", "TSLA", "GC=F"]:
         assert wanted in syms
     assert all(w["grp"] in watchlist.GROUPS for w in watchlist.load(con))
 
