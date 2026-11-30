@@ -102,6 +102,7 @@ class Explanation:
     behaviour: list[str] = field(default_factory=list)
     plan: TradePlan | None = None
     disclaimer: str = DISCLAIMER
+    hints: list[str] = field(default_factory=list)  # Zusatzinfos (Analysten, Termine …)
 
     def as_text(self) -> str:
         parts = [self.headline, "", self.summary]
@@ -110,6 +111,8 @@ class Explanation:
         if self.reasons_down:
             parts += ["", "Spricht für fallende Kurse:"] + [f"• {r}" for r in self.reasons_down]
         parts += ["", "Wie verhalten?"] + [f"• {b}" for b in self.behaviour]
+        if self.hints:
+            parts += ["", "Weitere Hinweise (Quelle: Yahoo Finance):"] + [f"• {h}" for h in self.hints]
         parts += ["", self.disclaimer]
         return "\n".join(parts)
 

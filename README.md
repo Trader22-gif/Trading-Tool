@@ -45,6 +45,11 @@ Der Browser öffnet sich mit http://localhost:8501. (Vorher ggf. wieder `activat
 - **Chart & Analyse** – Kerzenchart mit Durchschnitten (20/50/200), Bollinger-Bändern,
   Signal-Pfeilen, RSI und MACD; darunter die Erklärung mit Einstieg, Stop-Loss und Kursziel.
   Von hier aus lässt sich die Analyse protokollieren oder ein Papertrade eröffnen.
+  Darunter **„Weitere Informationen“** von Yahoo Finance: Analysten-Konsens und Kursziel,
+  nächste Quartalszahlen und Dividendentermine, Kennzahlen (KGV, Wachstum, Verschuldung;
+  bei ETFs Volumen und Kosten) und aktuelle Nachrichten mit Quelle. Widerspricht etwas dem
+  Signal oder erhöht das Risiko (z.B. Quartalszahlen in wenigen Tagen), erscheint ein ⚠️-Hinweis.
+  Das technische Signal selbst wird dadurch nicht verändert.
 - **Papertrading** – virtuelles Konto (Start 10.000), offene/geschlossene Positionen,
   Stop-Loss und Ziel werden beim Öffnen der Seite automatisch geprüft.
 - **Protokoll** – alle gespeicherten Analysen mit Begründung; Vergleich mit der

@@ -12,7 +12,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from core import backup, daily, journal, watchlist
+from core import backup, daily, fundamentals, journal, watchlist
 from core.charts import price_chart
 from core.config import load_config
 from core.data import fetch_yahoo, load_prices, yahoo_reachable
@@ -62,6 +62,13 @@ def get_many(symbols: tuple[str, ...], period: str = "2y") -> dict:
         return dict(ex.map(one, symbols))
 
 
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def get_infos(symbols: tuple[str, ...]) -> dict:
+    """Analysten, Termine, Kennzahlen, Nachrichten – parallel, 6 Std. zwischengespeichert."""
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        return dict(zip(symbols, ex.map(fundamentals.fetch, symbols)))
+
+
 def go_details(sym: str):
     st.session_state["page"] = "Chart & Analyse"
     st.session_state["chart_sym"] = sym
@@ -72,6 +79,13 @@ def get_analysis(symbol: str, period: str = "2y"):
     ind = add_indicators(df)
     a = analyze(symbol, ind, cfg)
     return ind, a, source
+
+
+def md_escape(text: str) -> str:
+    """Fremden Text (Nachrichten) sicher in Markdown einsetzen."""
+    for ch in "\\`*_{}[]()<>#+|!~$":
+        text = text.replace(ch, "\\" + ch)
+    return text
 
 
 def label(sym: str) -> str:
@@ -110,7 +124,7 @@ def demo_warning(source: str):
 
 
 # --- Heute: Tagesbericht + Übersicht ----------------------------------------
-def event_card(e: daily.Event, verb: str):
+def event_card(e: daily.Event, verb: str, fi: fundamentals.Info | None = None, signal: str = ""):
     with st.container(border=True):
         top = st.columns([5, 2])
         chg = e.change_pct
@@ -125,6 +139,13 @@ def event_card(e: daily.Event, verb: str):
             info.append(f"Stop-Loss ≈ {de(e.stop)} · Ziel ≈ {de(e.target)}")
         if info:
             st.caption(" · ".join(info))
+        if fi is not None:
+            line = fundamentals.short_line(fi, e.price_now)
+            if line:
+                st.caption("📊 " + line)
+            for h in fundamentals.checks(fi, signal, e.price_now):
+                if h.level == "warnung":
+                    st.markdown(f"⚠️ {h.text}")
 
 
 if page == "Heute":
@@ -151,22 +172,26 @@ if page == "Heute":
                                 account.open_positions())
     st.caption(f"Signale der letzten {daily.WINDOW} Handelstage für {len(results)} Werte. "
                "Neueste zuerst.")
+    ev_syms = tuple(sorted({e.symbol for e in report.kauf_long + report.einstieg_short + report.verkauf}))
+    with st.spinner("Lade Analysten, Termine und Nachrichten …"):
+        infos = get_infos(ev_syms) if ev_syms else {}
 
     st.subheader(f"▲ Kaufsignale Long ({len(report.kauf_long)})")
     for e in report.kauf_long:
-        event_card(e, "Kaufsignal")
+        event_card(e, "Kaufsignal", infos.get(e.symbol), "LONG")
     if not report.kauf_long:
         st.write("Zurzeit keine neuen Kaufsignale.")
 
     st.subheader(f"▼ Einstiegssignale Short ({len(report.einstieg_short)})")
     for e in report.einstieg_short:
-        event_card(e, "Short-Signal")
+        event_card(e, "Short-Signal", infos.get(e.symbol), "SHORT")
     if not report.einstieg_short:
         st.write("Zurzeit keine neuen Short-Signale.")
 
     st.subheader(f"✕ Verkaufssignale ({len(report.verkauf)})")
     for e in report.verkauf:
-        event_card(e, "Long verkaufen –" if e.kind == daily.VERKAUF_LONG else "Short eindecken –")
+        event_card(e, "Long verkaufen –" if e.kind == daily.VERKAUF_LONG else "Short eindecken –",
+                   infos.get(e.symbol), "")
     if not report.verkauf:
         st.write("Zurzeit keine Verkaufssignale.")
 
@@ -177,6 +202,8 @@ if page == "Heute":
         if not report.alerts:
             st.write("Alle offenen Positionen passen zum aktuellen Signal.")
 
+    st.caption("📊 = Zusatzinfos von Yahoo Finance (Analysten, Kursziel, Termine). "
+               "⚠️ = Zusatzinfo widerspricht dem Signal oder erhöht das Risiko.")
     st.caption("Kaufsignal = Score steigt über +2,5 · Short-Signal = Score fällt unter −2,5 · "
                "Verkaufssignal = ein bestehendes Signal endet, weil der Score auf 0 zurückgeht. "
                "Automatische technische Auswertung – keine Anlageberatung.")
@@ -261,6 +288,78 @@ elif page == "Chart & Analyse":
     for t in ex.behaviour:
         st.markdown(f"- {t}")
     st.caption(ex.disclaimer)
+
+    fi = get_infos((sym,)).get(sym) or fundamentals.Info(sym)
+    hints = fundamentals.checks(fi, a.signal, a.close)
+    ex.hints = [h.text for h in hints]
+    st.subheader("Weitere Informationen")
+    if fi.error and not (fi.kind or fi.news):
+        st.info("Zusatzinformationen von Yahoo Finance sind gerade nicht abrufbar.", icon="ℹ️")
+    for h in hints:
+        (st.warning if h.level == "warnung" else st.info)(h.text, icon=h.icon)
+    cols = st.columns(2)
+    with cols[0]:
+        st.markdown("**Analysten**")
+        if fi.has_analysts:
+            lines = []
+            if fi.rating_de:
+                lines.append(f"Konsens: **{fi.rating_de}** ({fi.analysts} Analysten"
+                             + (f", Note {de(fi.rating_mean, 1)} von 1 = Starker Kauf bis 5 = Verkaufen)"
+                                if fi.rating_mean is not None else ")"))
+            up = fundamentals.upside(fi, a.close)
+            if up is not None:
+                spanne = (f" (Spanne {de(fi.target_low)}–{de(fi.target_high)})"
+                          if fi.target_low and fi.target_high else "")
+                lines.append(f"Mittleres Kursziel: **{de(fi.target_mean)}** {fi.currency or ''}, "
+                             f"{de(up, 1, True)} % zum aktuellen Kurs{spanne}")
+            for ln in lines:
+                st.markdown(f"- {ln}")
+        else:
+            st.write("Keine Analystendaten (bei ETFs, Rohstoffen und kleineren Werten üblich).")
+        st.markdown("**Termine**")
+        termine = []
+        if fi.earnings_date:
+            termine.append(f"Nächste Quartalszahlen: {fi.earnings_date:%d.%m.%Y}")
+        if fi.ex_dividend_date:
+            termine.append(f"Nächster Ex-Dividenden-Tag: {fi.ex_dividend_date:%d.%m.%Y}")
+        for t in termine or ["Keine bevorstehenden Termine bekannt."]:
+            st.markdown(f"- {t}")
+    with cols[1]:
+        st.markdown("**Kennzahlen**")
+        kz = []
+        if fi.is_etf:
+            if fi.fund_size:
+                kz.append(f"Fondsvolumen: {de(fi.fund_size / 1e9, 1)} Mrd. {fi.currency or ''}")
+            if fi.expense_pct is not None:
+                kz.append(f"Laufende Kosten (TER): {de(fi.expense_pct, 2)} % pro Jahr")
+        else:
+            if fi.market_cap:
+                kz.append(f"Börsenwert: {de(fi.market_cap / 1e9, 1)} Mrd. {fi.currency or ''}")
+            if fi.pe is not None:
+                kz.append(f"KGV (letzte 12 Monate): {de(fi.pe, 1)}"
+                          + (f" · erwartet: {de(fi.forward_pe, 1)}" if fi.forward_pe else ""))
+            if fi.revenue_growth is not None:
+                kz.append(f"Umsatzwachstum: {de(fi.revenue_growth * 100, 1, True)} % zum Vorjahr")
+            if fi.earnings_growth is not None:
+                kz.append(f"Gewinnwachstum: {de(fi.earnings_growth * 100, 1, True)} % zum Vorjahr")
+            if fi.debt_to_equity is not None:
+                kz.append(f"Verschuldung: {de(fi.debt_to_equity, 0)} % des Eigenkapitals")
+            if fi.dividend_rate:
+                kz.append(f"Dividende: {de(fi.dividend_rate)} {fi.currency or ''} je Aktie und Jahr "
+                          f"(≈ {de(fi.dividend_rate / a.close * 100, 1)} % Rendite)")
+        for k in kz or ["Keine Kennzahlen verfügbar."]:
+            st.markdown(f"- {k}")
+    st.markdown("**Aktuelle Nachrichten**")
+    if fi.news:
+        for n in fi.news:
+            wann = f"{n.published:%d.%m.%Y}" if n.published else ""
+            title = md_escape(n.title)
+            text = f"[{title}]({n.link})" if n.link else title
+            st.markdown(f"- {text}  \n  *{md_escape(n.source)} · {wann}*")
+    else:
+        st.write("Keine aktuellen Nachrichten gefunden.")
+    st.caption("Quelle: Yahoo Finance. Analystenmeinungen und Nachrichten können sich irren und "
+               "sind oft schon im Kurs enthalten – keine Anlageberatung.")
 
     b1, b2 = st.columns(2)
     if b1.button("Analyse ins Protokoll schreiben"):
