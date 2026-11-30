@@ -55,6 +55,19 @@ Der Browser öffnet sich mit http://localhost:8501. (Vorher ggf. wieder `activat
 - **Protokoll** – alle gespeicherten Analysen mit Begründung; Vergleich mit der
   Kursentwicklung seitdem und Trefferquote; Export als CSV.
 
+## ISIN zum Ordern
+
+Zu jedem Wert zeigt das Tool die **ISIN** (Startseite, Tabelle, Chart-Seite mit Kopier-Knopf,
+Papertrading). Damit findest du bei deiner Bank genau das richtige Wertpapier. Das Tool selbst
+ordert nie. Vor jeder Order Name und ISIN im Depot vergleichen. Sonderfälle: Gold-Future (`GC=F`)
+hat keine ISIN (stattdessen z.B. Xetra-Gold), US-ETFs wie SPY sind für Privatanleger in der EU meist
+nicht kaufbar. ISINs lassen sich auf der Watchlist-Seite ergänzen oder ändern (mit Prüfziffer-Kontrolle).
+
+## Aktualisieren
+
+Kurse und Signale erneuern sich automatisch alle 15 Minuten. Mit **„🔄 Jetzt aktualisieren“** in der
+Seitenleiste lädt die App sofort alles neu (Kurse, Signale, Analysten, Nachrichten).
+
 ## Watchlist bearbeiten
 
 Seite **„Watchlist“** in der App: Werte hinzufügen (Yahoo-Kürzel, z.B. `TSLA`, `SIE.DE`, `SI=F`)

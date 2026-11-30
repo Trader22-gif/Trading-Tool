@@ -103,9 +103,10 @@ class Explanation:
     plan: TradePlan | None = None
     disclaimer: str = DISCLAIMER
     hints: list[str] = field(default_factory=list)  # Zusatzinfos (Analysten, Termine …)
+    isin: str | None = None
 
     def as_text(self) -> str:
-        parts = [self.headline, "", self.summary]
+        parts = [self.headline] + ([f"ISIN: {self.isin}"] if self.isin else []) + ["", self.summary]
         if self.reasons_up:
             parts += ["", "Spricht für steigende Kurse:"] + [f"• {r}" for r in self.reasons_up]
         if self.reasons_down:

@@ -7,7 +7,17 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import datetime
+
+try:
+    from zoneinfo import ZoneInfo
+    TZ = ZoneInfo("Europe/Berlin")
+except Exception:  # noqa: BLE001
+    TZ = None
+
+
+def now_de() -> datetime:
+    return datetime.now(TZ) if TZ else datetime.now()
 
 import pandas as pd
 import streamlit as st
@@ -35,6 +45,7 @@ cfg = load_config()
 con = connect()
 account = PaperAccount(con)
 watchlist.seed_from_config(con, cfg)
+watchlist.fill_isins_from_config(con, cfg)
 SYMBOLS = {s["symbol"]: s for s in watchlist.load(con)}
 ICON = {"LONG": "▲ LONG", "SHORT": "▼ SHORT", "NEUTRAL": "● NEUTRAL"}
 
@@ -69,6 +80,12 @@ def get_infos(symbols: tuple[str, ...]) -> dict:
         return dict(zip(symbols, ex.map(fundamentals.fetch, symbols)))
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def data_stamp() -> datetime:
+    """Zeitpunkt, zu dem der aktuelle Datenstand geladen wurde (gleiche Laufzeit wie der Kurs-Cache)."""
+    return now_de()
+
+
 def go_details(sym: str):
     st.session_state["page"] = "Chart & Analyse"
     st.session_state["chart_sym"] = sym
@@ -88,6 +105,21 @@ def md_escape(text: str) -> str:
     return text
 
 
+def isin_of(sym: str) -> str | None:
+    return SYMBOLS.get(sym, {}).get("isin")
+
+
+def isin_txt(sym: str) -> str:
+    i = isin_of(sym)
+    return f"ISIN {i}" if i else "ISIN fehlt"
+
+
+def explain_for(a) -> "object":
+    ex = explain(a)
+    ex.isin = isin_of(a.symbol)
+    return ex
+
+
 def label(sym: str) -> str:
     s = SYMBOLS.get(sym, {})
     return f"{s.get('name', sym)} ({sym})"
@@ -97,6 +129,15 @@ def label(sym: str) -> str:
 st.sidebar.title("📈 Trading-Analyse")
 page = st.sidebar.radio("Bereich", ["Heute", "Chart & Analyse", "Papertrading", "Protokoll",
                                    "Watchlist"], key="page")
+if st.sidebar.button("🔄 Jetzt aktualisieren", width="stretch",
+                     help="Kurse, Signale, Analysten und Nachrichten neu laden"):
+    for fn in (get_data, get_many, get_infos, data_stamp):
+        fn.clear()
+    from core import data as _data
+    _data._REACH.update(ok=None, checked=0.0)
+    st.toast("Daten werden neu geladen …", icon="🔄")
+st.sidebar.caption(f"Datenstand: {data_stamp():%d.%m.%Y, %H:%M} Uhr · "
+                   "erneuert sich sonst automatisch alle 15 Min.")
 st.sidebar.caption("Nur Analyse und Papertrading mit virtuellem Geld. "
                    "Echter Handel ist in diesem Tool gesperrt.")
 
@@ -129,8 +170,8 @@ def event_card(e: daily.Event, verb: str, fi: fundamentals.Info | None = None, s
         top = st.columns([5, 2])
         chg = e.change_pct
         seit = f" · seitdem {de(chg, 1, True)} %" if chg is not None and e.days_ago > 0 else ""
-        top[0].markdown(f"**{label(e.symbol)}**  \n{verb} {e.when} ({e.date:%d.%m.}) · "
-                        f"Kurs {de(e.price_now)}{seit}")
+        top[0].markdown(f"**{label(e.symbol)}** · `{isin_txt(e.symbol)}`  \n{verb} {e.when} "
+                        f"({e.date:%d.%m.}) · Kurs {de(e.price_now)}{seit}")
         top[1].button("Details", key=f"det_{e.kind}_{e.symbol}", on_click=go_details, args=(e.symbol,))
         info = []
         if e.reasons:
@@ -149,7 +190,7 @@ def event_card(e: daily.Event, verb: str, fi: fundamentals.Info | None = None, s
 
 
 if page == "Heute":
-    st.header(f"Tagesbericht vom {date.today():%d.%m.%Y}")
+    st.header(f"Tagesbericht vom {now_de():%d.%m.%Y}")
     with st.spinner(f"Analysiere {len(SYMBOLS)} Werte …"):
         data = get_many(tuple(SYMBOLS), "2y")
     results, errors, any_demo = {}, {}, False
@@ -198,7 +239,7 @@ if page == "Heute":
     if account.open_positions():
         st.subheader(f"🔔 Deine Papertrading-Positionen ({len(report.alerts)} mit Handlungsbedarf)")
         for al in report.alerts:
-            st.warning(f"**{label(al.symbol)}** ({al.side}): {al.text}")
+            st.warning(f"**{label(al.symbol)}** ({al.side}, {isin_txt(al.symbol)}): {al.text}")
         if not report.alerts:
             st.write("Alle offenen Positionen passen zum aktuellen Signal.")
 
@@ -222,7 +263,8 @@ if page == "Heute":
         if grp != "Alle" and meta["grp"] != grp:
             continue
         if sym in errors:
-            rows.append({"Wert": label(sym), "Signal": f"⚠️ {errors[sym]}", "Gruppe": meta["grp"]})
+            rows.append({"Wert": label(sym), "ISIN": isin_of(sym) or "–", "Signal": f"⚠️ {errors[sym]}",
+                         "Gruppe": meta["grp"]})
             continue
         ind, a, _ = results[sym]
         if only_signals and a.signal == "NEUTRAL":
@@ -231,7 +273,7 @@ if page == "Heute":
         ev = a.events
         seit = f"{ev.since:%d.%m.%Y}" if ev and a.signal != "NEUTRAL" else ""
         rows.append({
-            "Wert": label(sym), "Signal": ICON[a.signal], "Seit": seit, "Score": de(a.score, 1, True),
+            "Wert": label(sym), "ISIN": isin_of(sym) or "–", "Signal": ICON[a.signal], "Seit": seit, "Score": de(a.score, 1, True),
             "Kurs": de(a.close), "Tag %": de((a.close / prev - 1) * 100) + " %",
             "RSI": de(a.values.get("rsi", float("nan")), 0),
             "Gründe": ", ".join(f"{'↑' if d > 0 else '↓'} {r.name}" for r, d in a.hits),
@@ -243,7 +285,7 @@ if page == "Heute":
     if st.button("Alle Analysen ins Protokoll schreiben"):
         n = 0
         for sym, (_, a, source) in results.items():
-            journal.log_analysis(con, a, explain(a), source)
+            journal.log_analysis(con, a, explain_for(a), source)
             n += 1
         st.success(f"{n} Analysen protokolliert.")
 
@@ -261,7 +303,7 @@ elif page == "Chart & Analyse":
         st.error(f"Analyse nicht möglich: {e}")
         st.stop()
     demo_warning(source)
-    ex = explain(a)
+    ex = explain_for(a)
 
     _, score, _ = score_series(ind, cfg)
     sigs = position_state(score, cfg)
@@ -269,6 +311,15 @@ elif page == "Chart & Analyse":
     st.plotly_chart(price_chart(ind, sigs, label(sym), dark=dark), width="stretch")
 
     st.subheader(ex.headline)
+    entry = SYMBOLS.get(sym, {"symbol": sym})
+    if entry.get("isin"):
+        ci = st.columns([2, 3])
+        ci[0].code(entry["isin"], language=None)
+        ci[1].caption("ISIN zum Ordern bei deiner Bank (Knopf rechts im Feld kopiert sie). "
+                      "Vor der Order Name und ISIN im Depot vergleichen.")
+    note = watchlist.order_note(entry)
+    if note:
+        st.info(note, icon="ℹ️")
     m = st.columns(4)
     m[0].metric("Kurs", de(a.close))
     m[1].metric("Score", de(a.score, 1, True), help="Summe der gewichteten Regeln")
@@ -410,7 +461,8 @@ elif page == "Papertrading":
         with st.container(border=True):
             top = st.columns([4, 1])
             pfeil = "▲" if p["side"] == "LONG" else "▼"
-            top[0].markdown(f"**{pfeil} {label(p['symbol'])}** · {p['side']} · {de(p['qty'])} Stk.  \n"
+            top[0].markdown(f"**{pfeil} {label(p['symbol'])}** · `{isin_txt(p['symbol'])}` · "
+                            f"{p['side']} · {de(p['qty'])} Stk.  \n"
                             f"G/V **{de(pnl)}** ({de(pnl / (p['qty'] * p['entry']) * 100)} %)")
             if top[1].button("Schließen", key=f"close{p['id']}"):
                 account.close(p["id"], price)
@@ -488,6 +540,8 @@ else:
         sym_in = c[0].text_input("Symbol (Yahoo)", placeholder="z.B. TSLA, BAS.DE, SI=F")
         name_in = c[1].text_input("Name (optional)", placeholder="z.B. Tesla")
         grp_in = c[2].selectbox("Gruppe", watchlist.GROUPS, index=watchlist.GROUPS.index("Sonstige"))
+        isin_in = st.text_input("ISIN (empfohlen, zum Ordern)", placeholder="z.B. US88160R1014",
+                                max_chars=14)
         st.caption("Symbole findest du auf finance.yahoo.com über die Suche (oben steht das Kürzel). "
                    "Deutsche Werte an Xetra enden auf .DE, z.B. Siemens = SIE.DE.")
         if st.form_submit_button("Hinzufügen"):
@@ -497,6 +551,7 @@ else:
                     raise ValueError("Bitte ein Symbol angeben.")
                 if watchlist.contains(con, sym):
                     raise ValueError(f"„{sym}“ ist schon in der Watchlist.")
+                watchlist.clean_isin(isin_in)  # Prüfziffer vor dem Yahoo-Check
                 checked = True
                 try:
                     fetch_yahoo(sym, period="5d")
@@ -505,7 +560,7 @@ else:
                         raise ValueError(f"„{sym}“ wurde bei Yahoo Finance nicht gefunden. "
                                          "Bitte Schreibweise prüfen.") from None
                     checked = False
-                watchlist.add(con, sym, name_in, grp_in)
+                watchlist.add(con, sym, name_in, grp_in, isin_in)
                 if checked:
                     st.toast(f"„{sym}“ hinzugefügt.", icon="✅")
                 else:
@@ -515,15 +570,28 @@ else:
             except ValueError as e:
                 st.error(str(e))
 
-    st.caption(f"{len(SYMBOLS)} Werte. Tipp: Watchlist gehört zur Sicherung (Seitenleiste).")
+    ohne = sum(1 for m in SYMBOLS.values() if not m.get("isin"))
+    st.caption(f"{len(SYMBOLS)} Werte, davon {ohne} ohne ISIN. ISIN direkt im Feld ändern (wird geprüft). "
+               "Die ISIN findest du in deiner Banking-App oder auf justetf.com bzw. boerse-frankfurt.de. "
+               "Tipp: Watchlist gehört zur Sicherung (Seitenleiste).")
     for g in watchlist.GROUPS:
         items = [m for m in SYMBOLS.values() if m["grp"] == g]
         if not items:
             continue
         with st.expander(f"{g} ({len(items)})", expanded=False):
             for m in items:
-                c = st.columns([5, 1])
+                c = st.columns([4, 3, 1])
                 c[0].write(f"{m['name']} · `{m['symbol']}`")
-                if c[1].button("Entfernen", key=f"rm_{m['symbol']}"):
+                new_isin = c[1].text_input("ISIN", value=m.get("isin") or "", key=f"isin_{m['symbol']}",
+                                           label_visibility="collapsed", placeholder="ISIN fehlt",
+                                           max_chars=14)
+                if (new_isin.strip().upper() or None) != (m.get("isin") or None):
+                    try:
+                        watchlist.set_isin(con, m["symbol"], new_isin)
+                        st.toast(f"ISIN für {m['name']} gespeichert.", icon="✅")
+                        st.rerun()
+                    except ValueError as e:
+                        c[1].error(str(e))
+                if c[2].button("Entfernen", key=f"rm_{m['symbol']}"):
                     watchlist.remove(con, m["symbol"])
                     st.rerun()
